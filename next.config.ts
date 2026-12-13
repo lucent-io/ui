@@ -4,6 +4,7 @@ const nextConfig: NextConfig = {
   output: "standalone",
   devIndicators: false,
   async rewrites() {
+    if (process.env.NODE_ENV !== "development") return [];
     return [
       {
         source: "/api/:path*",

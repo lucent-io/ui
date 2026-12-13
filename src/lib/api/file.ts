@@ -40,12 +40,13 @@ export const fileApi = {
    * @param fileId 文件 ID
    * @returns Blob 对象
    */
-  downloadFile: async (fileId: string): Promise<Blob> => {
+  downloadFile: async (fileId: string, signal?: AbortSignal): Promise<Blob> => {
     const token = getStoredAuthToken();
     const response = await fetch(
       `${process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:8000/api"}/files/${fileId}/download`,
       {
         headers: token ? { Authorization: `Bearer ${token}` } : {},
+        signal,
       }
     );
 

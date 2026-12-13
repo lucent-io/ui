@@ -20,7 +20,8 @@ export function AuthScreen() {
   const [password, setPassword] = useState('')
   const [submitting, setSubmitting] = useState(false)
 
-  const isRegister = mode === 'register'
+  const allowSignup = process.env.NEXT_PUBLIC_ALLOW_PUBLIC_SIGNUP !== 'false'
+  const isRegister = allowSignup && mode === 'register'
 
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault()
@@ -100,16 +101,18 @@ export function AuthScreen() {
           </Button>
         </form>
 
-        <div className="mt-5 text-center text-sm text-zinc-500">
-          {isRegister ? '已有账号？' : '还没有账号？'}
-          <button
-            type="button"
-            className="ml-1 font-medium text-zinc-900 underline-offset-4 hover:underline"
-            onClick={() => setMode(isRegister ? 'login' : 'register')}
-          >
-            {isRegister ? '去登录' : '注册'}
-          </button>
-        </div>
+        {allowSignup && (
+          <div className="mt-5 text-center text-sm text-zinc-500">
+            {isRegister ? '已有账号？' : '还没有账号？'}
+            <button
+              type="button"
+              className="ml-1 font-medium text-zinc-900 underline-offset-4 hover:underline"
+              onClick={() => setMode(isRegister ? 'login' : 'register')}
+            >
+              {isRegister ? '去登录' : '注册'}
+            </button>
+          </div>
+        )}
       </section>
     </main>
   )

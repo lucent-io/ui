@@ -179,7 +179,7 @@ function LLMSetting({config, onChange}: LLMSettingProps) {
                 </button>
               </div>
               <FieldDescription className="text-xs">
-                请填写模型提供商密钥信息。
+                地址不变时，留空可沿用已保存的密钥。
               </FieldDescription>
             </Field>
             <Field>
@@ -740,7 +740,7 @@ export function FaberSettings() {
   const handleLLMTestAndSave = useCallback(async () => {
     setTestingAndSavingLLM(true)
     try {
-      await configApi.updateLLMConfig(llmConfig)
+      setLlmConfig(await configApi.updateLLMConfig(llmConfig))
       toast.success('模型连接测试通过，配置已保存')
     } catch (err) {
       toast.error(err instanceof Error ? err.message : '模型连接测试失败，未保存')

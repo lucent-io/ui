@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import dynamic from 'next/dynamic'
 import type { ToolEvent } from '@/lib/api/types'
 import { getToolKind, getFriendlyToolLabel, getArg } from '@/components/tool-use/utils'
@@ -9,6 +9,7 @@ import { ScrollArea } from '@/components/ui/scroll-area'
 import { Button } from '@/components/ui/button'
 import type { VNCStatus } from '@/components/vnc-viewer'
 import { AUTH_TOKEN_STORAGE_KEY } from '@/lib/api/fetch'
+import { fileApi } from '@/lib/api/file'
 import {
   Maximize2,
   Monitor,
@@ -202,6 +203,7 @@ function LiveBrowserFrame({ sessionId }: { sessionId: string }) {
 function BrowserPreview({ tool, sessionId, onOpenVNC }: { tool: ToolEvent; sessionId?: string; onOpenVNC?: () => void }) {
   const content = getToolContent(tool)
   const screenshot = typeof content?.screenshot === 'string' ? content.screenshot : null
+  const fileId = typeof content?.screenshot_file_id === 'string' ? content.screenshot_file_id : null
   const url = getArg(tool.args, 'url', 'href', 'link')
   const showLiveBrowser = sessionId != null && tool.status === 'calling'
 
@@ -216,6 +218,8 @@ function BrowserPreview({ tool, sessionId, onOpenVNC }: { tool: ToolEvent; sessi
       <div className="flex-1 rounded-lg overflow-hidden border min-h-0 relative">
         {showLiveBrowser ? (
           <LiveBrowserFrame sessionId={sessionId} />
+        ) : fileId ? (
+          <PrivateBrowserScreenshot key={fileId} fileId={fileId} />
         ) : screenshot ? (
           <ScrollArea className="h-full">
             <img
@@ -242,6 +246,41 @@ function BrowserPreview({ tool, sessionId, onOpenVNC }: { tool: ToolEvent; sessi
         )}
       </div>
     </div>
+  )
+}
+
+function PrivateBrowserScreenshot({ fileId }: { fileId: string }) {
+  const [url, setUrl] = useState<string | null>(null)
+  const [failed, setFailed] = useState(false)
+
+  useEffect(() => {
+    const controller = new AbortController()
+    let objectUrl: string | undefined
+    fileApi.downloadFile(fileId, controller.signal).then((blob) => {
+      if (controller.signal.aborted) return
+      objectUrl = URL.createObjectURL(blob)
+      setUrl(objectUrl)
+    }).catch(() => {
+      if (!controller.signal.aborted) setFailed(true)
+    })
+
+    return () => {
+      controller.abort()
+      if (objectUrl) URL.revokeObjectURL(objectUrl)
+    }
+  }, [fileId])
+
+  if (!url) {
+    return (
+      <div className="flex items-center justify-center h-full text-sm text-gray-500">
+        {failed ? '无法加载浏览器截图' : '正在加载浏览器截图...'}
+      </div>
+    )
+  }
+  return (
+    <ScrollArea className="h-full">
+      <img src={url} alt="浏览器截图" className="w-full h-auto" />
+    </ScrollArea>
   )
 }
 
