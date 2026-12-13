@@ -8,113 +8,12 @@
 
 import type {
   SSEEventData,
-  SSEEventType,
   ChatMessage,
   PlanStep,
-  PlanEvent,
   StepEvent,
   ToolEvent,
   SessionFile,
 } from "@/lib/api/types";
-
-/** 后端返回的原始事件（可能用 event 或 type 表示类型） */
-type RawEvent = {
-  event?: string;
-  type?: string;
-  data?: unknown;
-  id?: string;
-  created_at?: number;
-  [key: string]: unknown;
-};
-
-function baseRawEventData(raw: RawEvent): Record<string, unknown> {
-  return {
-    event_id: raw.id,
-    created_at: raw.created_at,
-  };
-}
-
-function normalizeRawDomainEvent(raw: RawEvent, type: SSEEventType): SSEEventData | null {
-  const base = baseRawEventData(raw);
-
-  switch (type) {
-    case "message":
-      return {
-        type,
-        data: {
-          ...base,
-          role: raw.role,
-          message: raw.message,
-          attachments: raw.attachments ?? [],
-        } as ChatMessage,
-      };
-    case "title":
-      return { type, data: { ...base, title: String(raw.title ?? "") } };
-    case "plan": {
-      const plan = raw.plan as { steps?: PlanStep[] } | undefined;
-      return {
-        type,
-        data: {
-          ...base,
-          steps: Array.isArray(plan?.steps) ? plan.steps : [],
-        },
-      };
-    }
-    case "step": {
-      const step = raw.step as StepEvent | undefined;
-      if (!step) return null;
-      return { type, data: { ...base, ...step } };
-    }
-    case "tool":
-      const functionArgs =
-        raw.function_args && typeof raw.function_args === "object" && !Array.isArray(raw.function_args)
-          ? raw.function_args as Record<string, unknown>
-          : {};
-      return {
-        type,
-        data: {
-          ...base,
-          tool_call_id: String(raw.tool_call_id ?? ""),
-          name: String(raw.tool_name ?? ""),
-          status: raw.status as ToolEvent["status"],
-          function: String(raw.function_name ?? ""),
-          args: functionArgs,
-          content: raw.function_result ?? raw.tool_content,
-        },
-      };
-    case "done":
-    case "wait":
-      return { type, data: base };
-    case "error":
-      return { type, data: { ...base, error: String(raw.error ?? "") } };
-    default:
-      return null;
-  }
-}
-
-/**
- * 将后端单条事件转为前端 SSEEventData（统一 type + data）
- */
-export function normalizeEvent(raw: RawEvent): SSEEventData | null {
-  const type = (raw.type ?? raw.event) as SSEEventType | undefined;
-  const data = raw.data;
-  if (!type) return null;
-  if (data === undefined) return normalizeRawDomainEvent(raw, type);
-  return { type, data } as SSEEventData;
-}
-
-/**
- * 将后端事件列表转为前端 SSEEventData[]
- */
-export function normalizeEvents(rawList: unknown): SSEEventData[] {
-  if (!Array.isArray(rawList)) return [];
-  const out: SSEEventData[] = [];
-  for (const raw of rawList) {
-    const normalized = normalizeEvent(raw as RawEvent);
-    if (normalized) out.push(normalized);
-  }
-  return out;
-}
 
 /** 时间线单项：用于渲染对话区的一条记录 */
 export type TimelineItem =
@@ -353,6 +252,7 @@ export function eventsToTimeline(events: SSEEventData[]): TimelineItem[] {
       case "plan":
       case "wait":
       case "done":
+      case "stopped":
         break;
       case "error": {
         // 处理错误事件
@@ -385,7 +285,7 @@ function mergePlanSteps(current: PlanStep[], incoming: PlanStep[]): PlanStep[] {
     if (updated) {
       merged.push({ ...step, ...updated });
     } else {
-      merged.push(step.status === "pending" ? { ...step, status: "completed" } : step);
+      merged.push(step);
     }
   }
 
@@ -413,20 +313,13 @@ export function getLatestPlanFromEvents(events: SSEEventData[]): PlanStep[] {
     }
 
     if (ev.type === "plan") {
-      const plan = ev.data as PlanEvent;
-      if (plan.steps && Array.isArray(plan.steps)) {
-        steps = mergePlanSteps(steps, plan.steps);
-      }
+      steps = mergePlanSteps(steps, ev.data.steps);
       continue;
     }
 
     if (ev.type === "step") {
-      const step = ev.data as StepEvent;
-      steps = steps.map((item) => (
-        item.id === step.id
-          ? { ...item, status: step.status, description: step.description }
-          : item
-      ));
+      const { id, status, description } = ev.data;
+      steps = mergePlanSteps(steps, [{ id, status, description }]);
     }
   }
   return steps;

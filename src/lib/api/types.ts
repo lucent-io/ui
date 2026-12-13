@@ -10,12 +10,12 @@ export type ApiResponse<T = unknown> = {
 /**
  * 会话状态
  */
-export type SessionStatus = "pending" | "running" | "waiting" | "completed";
+export type SessionStatus = "pending" | "running" | "waiting" | "completed" | "failed" | "stopped";
 
 /**
  * 执行状态
  */
-export type ExecutionStatus = "pending" | "running" | "completed" | "failed";
+export type ExecutionStatus = "pending" | "running" | "completed" | "failed" | "skipped";
 
 /**
  * 工具事件状态
@@ -81,6 +81,8 @@ export type AgentConfig = {
   max_iterations_per_step?: number;
   max_retries?: number;
   max_search_results?: number;
+  event_timeout_seconds?: number;
+  task_timeout_seconds?: number;
   [key: string]: unknown;
 };
 
@@ -228,19 +230,18 @@ export type ChatMessage = {
 
 /**
  * 聊天请求参数
- * message 为空时用于流式拉取未完成任务的事件列表
  */
 export type ChatParams = {
-  message?: string;
+  message: string;
   attachments?: string[];
-  [key: string]: unknown;
 };
 
 /**
  * 会话详情（含事件列表，与 chat 流式响应格式一致）
  */
-export type SessionDetail = Session & {
-  events?: SSEEventData[];
+export type SessionDetail = Pick<Session, "session_id" | "status"> & {
+  title: string | null;
+  events: Array<{ event: SSEEventType; data: SSEEventData["data"] }>;
 };
 
 /**
@@ -294,20 +295,22 @@ export type SSEEventType =
   | "tool"
   | "wait"
   | "done"
+  | "stopped"
   | "error";
 
 /**
  * SSE 事件数据
  */
+type EventMetadata = { sequence: number; event_id: string; created_at: number };
+
 export type SSEEventData =
-  | { type: "message"; data: ChatMessage }
-  | { type: "title"; data: { title: string } }
-  | { type: "plan"; data: PlanEvent }
-  | { type: "step"; data: StepEvent }
-  | { type: "tool"; data: ToolEvent }
-  | { type: "wait"; data: Record<string, unknown> }
-  | { type: "done"; data: Record<string, unknown> }
-  | { type: "error"; data: { error: string } };
+  | { type: "message"; data: EventMetadata & ChatMessage }
+  | { type: "title"; data: EventMetadata & { title: string } }
+  | { type: "plan"; data: EventMetadata & PlanEvent }
+  | { type: "step"; data: EventMetadata & StepEvent }
+  | { type: "tool"; data: EventMetadata & ToolEvent }
+  | { type: "wait" | "done" | "stopped"; data: EventMetadata }
+  | { type: "error"; data: EventMetadata & { error: string } };
 
 /**
  * SSE 事件处理器

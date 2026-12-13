@@ -2,7 +2,39 @@ import {ArrowRight, GitBranch, Workflow} from 'lucide-react'
 import {flowStates, sessionStates} from './principles-data'
 
 function StateCard({title, states}: {title: string; states: ReadonlyArray<readonly [string, string]>}) {
-  return <div><h2 className="mb-3 flex items-center gap-2 text-base font-semibold text-zinc-800">{title === '会话状态机' ? <GitBranch className="size-4"/> : <Workflow className="size-4"/>}{title}</h2><div className="rounded-lg border bg-white p-4"><div className="mb-4 flex flex-wrap items-center gap-2 text-xs text-zinc-500">{states.map(([name], index) => <div key={name} className="flex items-center gap-2"><span className="rounded-md border px-2 py-1">{name}</span>{index < states.length - 1 && <ArrowRight className="size-3"/>}</div>)}</div><div className="grid gap-3">{states.map(([name, body]) => <div key={name} className="grid gap-2 rounded-md bg-zinc-50 p-3 md:grid-cols-[120px_1fr]"><span className="font-mono text-xs font-semibold text-zinc-700">{name}</span><span className="text-sm leading-6 text-zinc-600">{body}</span></div>)}</div></div></div>
+  const isSession = title === '会话状态机'
+  const transitions = isSession ? [
+    ['PENDING', 'RUNNING'],
+    ['RUNNING', 'WAITING / COMPLETED / FAILED / STOPPED'],
+    ['WAITING', 'RUNNING（回复后续跑）'],
+  ] : [
+    ['PLANNING', 'EXECUTING'],
+    ['EXECUTING', 'UPDATING（继续执行） / SUMMARIZING（结束执行）'],
+    ['SUMMARIZING', 'COMPLETED'],
+  ]
+
+  return (
+    <div>
+      <h2 className="mb-3 flex items-center gap-2 text-base font-semibold text-zinc-800">
+        {isSession ? <GitBranch className="size-4" /> : <Workflow className="size-4" />}{title}
+      </h2>
+      <ul className="mb-4 grid gap-2 border-b pb-4 font-mono text-xs text-zinc-700">
+        {transitions.map(([from, to]) => (
+          <li key={from} className="flex items-start gap-2">
+            <span>{from}</span><ArrowRight className="size-4 shrink-0" /><span>{to}</span>
+          </li>
+        ))}
+      </ul>
+      <dl className="grid gap-3">
+        {states.map(([name, body]) => (
+          <div key={name} className="grid gap-2 md:grid-cols-[120px_1fr]">
+            <dt className="font-mono text-xs font-semibold text-zinc-700">{name}</dt>
+            <dd className="text-sm leading-6 text-zinc-600">{body}</dd>
+          </div>
+        ))}
+      </dl>
+    </div>
+  )
 }
 
 export function PrinciplesStateMachines() {

@@ -100,7 +100,7 @@ function fetchWithTimeout(
 
     fetch(url, {
       ...options,
-      signal: controller.signal,
+      signal: options.signal ? AbortSignal.any([controller.signal, options.signal]) : controller.signal,
     })
       .then((response) => {
         clearTimeout(timeoutId);
@@ -287,7 +287,7 @@ export function createSSEConnection(
 }
 
 /**
- * 创建流式 SSE 连接（支持 POST 请求）
+ * 创建带鉴权的 SSE 连接
  *
  * @param endpoint  接口路径
  * @param data      请求体
@@ -306,6 +306,7 @@ export async function createSSEStream(
     timeout = API_CONFIG.timeout,
     headers = {},
     signal: externalSignal,
+    method = "POST",
     ...fetchOptions
   } = options || {};
 
@@ -316,36 +317,18 @@ export async function createSSEStream(
   });
 
   const controller = new AbortController();
-  // 只对初始连接设置超时，连接建立后会清除
-  const timeoutId = setTimeout(() => {
-    controller.abort();
-  }, timeout);
-
-  // 将外部 AbortSignal 关联到内部 controller，
-  // 这样调用方 abort 时会同时中止底层 fetch 连接
-  if (externalSignal) {
-    if (externalSignal.aborted) {
-      clearTimeout(timeoutId);
-      controller.abort();
-    } else {
-      externalSignal.addEventListener(
-        "abort",
-        () => {
-          clearTimeout(timeoutId);
-          controller.abort();
-        },
-        { once: true },
-      );
-    }
-  }
+  const timeoutId = setTimeout(() => controller.abort(), timeout);
+  const signal = externalSignal
+    ? AbortSignal.any([controller.signal, externalSignal])
+    : controller.signal;
 
   try {
     const response = await fetch(url, {
       ...fetchOptions,
-      method: "POST",
+      method,
       headers: mergedHeaders,
       body: JSON.stringify(data),
-      signal: controller.signal,
+      signal,
     });
 
     // 连接已建立，清除初始连接的超时
@@ -361,15 +344,14 @@ export async function createSSEStream(
 
     return response.body;
   } catch (error) {
-    clearTimeout(timeoutId);
-    // 忽略 AbortError，这是正常的连接中止
-    if (error instanceof Error && error.name === 'AbortError') {
-      throw error; // 重新抛出，让调用方处理
-    }
+    if (externalSignal?.aborted) throw error;
+    if (controller.signal.aborted) throw new ApiError(408, "连接进度流超时");
     if (error instanceof ApiError) {
       throw error;
     }
     throw new ApiError(500, error instanceof Error ? error.message : "未知错误");
+  } finally {
+    clearTimeout(timeoutId);
   }
 }
 
@@ -379,7 +361,8 @@ export async function createSSEStream(
 export async function parseSSEStream(
   stream: ReadableStream<Uint8Array>,
   onEvent: (event: MessageEvent) => void,
-  onError?: (error: Error) => void
+  onError?: (error: Error) => void,
+  onChunk?: () => void,
 ): Promise<void> {
   const reader = stream.getReader();
   const decoder = new TextDecoder();
@@ -397,12 +380,12 @@ export async function parseSSEStream(
         break;
       }
 
+      onChunk?.();
       buffer += decoder.decode(value, { stream: true });
 
       // 标准化行尾：服务端可能使用 \r\n (CRLF)，统一转为 \n (LF)
-      buffer = buffer.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
-
-      const parts = buffer.split("\n\n");
+      // Keep CRLF intact until the next chunk; a chunk can end between CR and LF.
+      const parts = buffer.split(/\r?\n\r?\n/);
       
       // 保留最后一个不完整的事件（可能没有以 \n\n 结尾）
       buffer = parts.pop() || "";
@@ -410,7 +393,7 @@ export async function parseSSEStream(
       // 处理完整的事件
       for (const part of parts) {
         if (part.trim()) {
-          processSSEEvent(part, onEvent, onError);
+          processSSEEvent(part.replace(/\r\n/g, "\n"), onEvent, onError);
         }
       }
     }
@@ -421,6 +404,8 @@ export async function parseSSEStream(
     }
     if (onError) {
       onError(error instanceof Error ? error : new Error("读取流失败"));
+    } else {
+      throw error;
     }
   } finally {
     try {
@@ -450,7 +435,7 @@ function processSSEEvent(
       eventType = line.slice(6).trim();
     } else if (line.startsWith("data:")) {
       // 支持多行数据
-      const dataLine = line.slice(5);
+      const dataLine = line.slice(5).replace(/^ /, "");
       if (eventData) {
         eventData += "\n" + dataLine;
       } else {
@@ -472,13 +457,8 @@ function processSSEEvent(
         })
       );
     } catch (error) {
-      if (onError) {
-        onError(
-          error instanceof Error
-            ? error
-            : new Error(`解析 SSE 数据失败: ${eventData}`)
-        );
-      }
+      if (!onError) throw error;
+      onError(error instanceof Error ? error : new Error("解析 SSE 数据失败"));
     }
   }
 }
@@ -491,7 +471,7 @@ function processSSEBuffer(
   onEvent: (event: MessageEvent) => void,
   onError?: (error: Error) => void
 ): void {
-  const events = buffer.split("\n\n").filter((e) => e.trim());
+  const events = buffer.replace(/\r\n/g, "\n").split("\n\n").filter((e) => e.trim());
   for (const event of events) {
     processSSEEvent(event, onEvent, onError);
   }

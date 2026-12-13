@@ -30,14 +30,9 @@ export default function Page() {
       const session = await sessionApi.createSession()
       const sessionId = session.session_id
 
-      // 2. 将消息数据编码到 URL，在详情页发送
       const attachments = files.map((file) => file.id)
-      const payload = JSON.stringify({ message, attachments })
-      // 使用 Base64 编码避免 URL 特殊字符问题
-      const encoded = btoa(encodeURIComponent(payload))
-      
-      // 3. 跳转到详情页，携带编码后的初始消息
-      router.push(`/sessions/${sessionId}?init=${encoded}`)
+      await sessionApi.sendMessage(sessionId, { message, attachments })
+      router.push(`/sessions/${sessionId}`)
       
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : '创建会话失败'

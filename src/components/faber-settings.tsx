@@ -1,6 +1,6 @@
 'use client'
 
-import {useCallback, useEffect, useRef, useState} from 'react'
+import {useCallback, useEffect, useRef, useState, useSyncExternalStore} from 'react'
 import {toast} from 'sonner'
 import {Eye, EyeOff, LayoutGrid, LayoutList, Loader2, Languages, Settings, Trash, Wrench} from 'lucide-react'
 import {
@@ -21,6 +21,7 @@ import {Item, ItemContent, ItemDescription, ItemGroup, ItemTitle} from '@/compon
 import {Badge} from '@/components/ui/badge'
 import {Switch} from '@/components/ui/switch'
 import {Textarea} from '@/components/ui/textarea'
+import {TaskTimeoutFields} from '@/components/settings/task-timeout-fields'
 import {configApi} from '@/lib/api'
 import type {AgentConfig, LLMConfig, ListMCPServerItem, ListA2AServerItem} from '@/lib/api'
 
@@ -111,6 +112,7 @@ function CommonSetting({config, onChange}: CommonSettingProps) {
                 默认情况下，每个搜索步骤包含 10 个结果。
               </FieldDescription>
             </Field>
+            <TaskTimeoutFields config={config} onChange={handleChange} />
           </FieldGroup>
         </FieldSet>
       </FieldGroup>
@@ -616,10 +618,12 @@ const SETTING_MENUS: Array<{
   {key: 'mcp-setting', icon: Wrench, title: 'MCP 服务器'},
 ]
 
+const subscribeToHydration = () => () => {}
+const hydrated = () => true
+const notHydrated = () => false
+
 export function FaberSettings() {
-  // ---- 防止 SSR hydration 不匹配（Radix Dialog 在服务端/客户端生成不同的 aria-controls ID）----
-  const [mounted, setMounted] = useState(false)
-  useEffect(() => { setMounted(true) }, [])
+  const mounted = useSyncExternalStore(subscribeToHydration, hydrated, notHydrated)
 
   // ---- 弹窗 & 导航 ----
   const [open, setOpen] = useState(false)
@@ -710,7 +714,7 @@ export function FaberSettings() {
     setSaving(true)
     try {
       if (activeSetting === 'common-setting') {
-        await configApi.updateAgentConfig(agentConfig)
+        setAgentConfig(await configApi.updateAgentConfig(agentConfig))
         toast.success('通用配置保存成功')
       }
     } catch (err) {

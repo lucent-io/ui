@@ -5,7 +5,7 @@ import {cn, formatFileSize} from '@/lib/utils'
 import {ScrollArea, ScrollBar} from '@/components/ui/scroll-area'
 import {Item, ItemActions, ItemContent, ItemDescription, ItemMedia, ItemTitle} from '@/components/ui/item'
 import {Avatar, AvatarGroupCount} from '@/components/ui/avatar'
-import {ArrowUp, FileText, Paperclip, XCircle, Loader2, Pause} from 'lucide-react'
+import {ArrowUp, FileText, Paperclip, XCircle, Loader2, Square} from 'lucide-react'
 import {Button} from '@/components/ui/button'
 import {fileApi} from '@/lib/api/file'
 import type {FileInfo} from '@/lib/api/types'
@@ -20,7 +20,8 @@ interface ChatInputProps {
   sessionId?: string | null
   /** 任务是否正在运行中 */
   isRunning?: boolean
-  /** 点击暂停按钮的回调 */
+  stopping?: boolean
+  /** 点击停止按钮的回调 */
   onStop?: () => void
 }
 
@@ -31,7 +32,7 @@ export interface ChatInputRef {
 }
 
 export const ChatInput = forwardRef<ChatInputRef, ChatInputProps>(
-  ({ className, onInputValueChange, onSend, disabled = false, sessionId, isRunning = false, onStop }, ref) => {
+  ({ className, onInputValueChange, onSend, disabled = false, sessionId, isRunning = false, stopping = false, onStop }, ref) => {
     const [files, setFiles] = useState<FileInfo[]>([])
     const [uploading, setUploading] = useState(false)
     const [sending, setSending] = useState(false)
@@ -87,7 +88,7 @@ export const ChatInput = forwardRef<ChatInputRef, ChatInputProps>(
           setFiles((prev) => [...prev, ...uploadedFiles])
           toast.success(`成功上传 ${uploadedFiles.length} 个文件`)
         }
-      } catch (error) {
+      } catch {
         toast.error('文件上传过程中发生错误')
       } finally {
         setUploading(false)
@@ -107,6 +108,7 @@ export const ChatInput = forwardRef<ChatInputRef, ChatInputProps>(
     }
 
     const handleSend = async () => {
+      if (isRunning || stopping || sending || uploading || disabled) return
       const trimmedMessage = inputValue.trim()
       
       // 验证消息不为空
@@ -135,6 +137,7 @@ export const ChatInput = forwardRef<ChatInputRef, ChatInputProps>(
     }
 
     const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+      if (e.nativeEvent.isComposing) return
       // Enter 发送（不带修饰键）
       if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
         e.preventDefault()
@@ -243,14 +246,15 @@ export const ChatInput = forwardRef<ChatInputRef, ChatInputProps>(
         {/* 发送/暂停按钮 */}
         <div className="flex gap-2">
           {isRunning ? (
-            // 任务运行中时显示暂停按钮
             <Button
               variant="outline"
               className="rounded-full w-8 h-8 cursor-pointer"
               onClick={onStop}
-              disabled={!onStop}
+              disabled={!onStop || stopping}
+              aria-label="停止任务"
+              title="停止任务"
             >
-              <Pause className="size-4" />
+              {stopping ? <Loader2 className="size-4 motion-safe:animate-spin" /> : <Square className="size-4" />}
             </Button>
           ) : (
             // 任务未运行时显示发送按钮
@@ -258,7 +262,9 @@ export const ChatInput = forwardRef<ChatInputRef, ChatInputProps>(
               variant="outline"
               className="rounded-full w-8 h-8 cursor-pointer"
               onClick={handleSend}
-              disabled={sending || disabled || !inputValue.trim()}
+              disabled={sending || uploading || disabled || !inputValue.trim()}
+              aria-label="发送消息"
+              title="发送消息"
             >
               {sending ? (
                 <Loader2 className="size-4 animate-spin"/>

@@ -18,15 +18,11 @@ import {
 } from '@/lib/session-events'
 import type { ToolEvent, FileInfo } from '@/lib/api/types'
 import type { AttachmentFile, TimelineItem } from '@/lib/session-events'
-import { sessionApi } from '@/lib/api/session'
 import { toast } from 'sonner'
 import { Loader2 } from 'lucide-react'
 
 export interface SessionDetailViewProps {
   sessionId: string
-  initialMessage?: string
-  initialAttachments?: string[]
-  hasInitialMessage?: boolean
 }
 
 /**
@@ -55,7 +51,7 @@ function isSessionAccessError(error: Error | null): boolean {
   return error.message.includes('会话不存在') || error.message.includes('无权限')
 }
 
-export function SessionDetailView({ sessionId, initialMessage, initialAttachments, hasInitialMessage }: SessionDetailViewProps) {
+export function SessionDetailView({ sessionId }: SessionDetailViewProps) {
   const router = useRouter()
   const {
     session,
@@ -66,8 +62,9 @@ export function SessionDetailView({ sessionId, initialMessage, initialAttachment
     refresh,
     refreshFiles,
     sendMessage,
-    streaming,
-  } = useSessionDetail(sessionId, hasInitialMessage)
+    connection,
+    stop,
+  } = useSessionDetail(sessionId)
 
   const timeline = useMemo(() => eventsToTimeline(events), [events])
   const planSteps = useMemo(() => getLatestPlanFromEvents(events), [events])
@@ -76,7 +73,7 @@ export function SessionDetailView({ sessionId, initialMessage, initialAttachment
   const [previewFile, setPreviewFile] = useState<AttachmentFile | null>(null)
   const [previewTool, setPreviewTool] = useState<ToolEvent | null>(null)
   const [vncOpen, setVncOpen] = useState(false)
-  const initialMessageSentRef = useRef(false)
+  const [stopping, setStopping] = useState(false)
   const scrollContainerRef = useRef<HTMLDivElement>(null)
   const scrollEndRef = useRef<HTMLDivElement>(null)
   const prevToolCountRef = useRef(0)
@@ -165,36 +162,15 @@ export function SessionDetailView({ sessionId, initialMessage, initialAttachment
     })
 
     return () => cancelAnimationFrame(frame)
-  }, [timeline.length, streaming, session?.status, loading, scrollToBottom])
+  }, [timeline.length, session?.status, loading, scrollToBottom])
 
   useEffect(() => {
-    if (
-      initialMessage &&
-      !initialMessageSentRef.current &&
-      session &&
-      !loading &&
-      !streaming
-    ) {
-      initialMessageSentRef.current = true
-      sendMessage(initialMessage, initialAttachments || [])
-        .then(() => {
-          setTimeout(() => {
-            router.replace(`/sessions/${sessionId}`)
-          }, 100)
-        })
-        .catch((e) => {
-          toast.error(e instanceof Error ? e.message : '发送消息失败')
-        })
-    }
-  }, [initialMessage, initialAttachments, session, loading, streaming, sendMessage, sessionId, router])
-
-  useEffect(() => {
-    if (!loading && !session && sessionAccessError && !handledSessionAccessErrorRef.current) {
+    if (!loading && sessionAccessError && !handledSessionAccessErrorRef.current) {
       handledSessionAccessErrorRef.current = true
       toast.error('该会话不存在或不属于当前用户，已返回首页')
       router.replace('/')
     }
-  }, [loading, session, sessionAccessError, router])
+  }, [loading, sessionAccessError, router])
 
   const handleSend = useCallback(
     async (message: string, uploadedFiles: FileInfo[]) => {
@@ -262,27 +238,21 @@ export function SessionDetailView({ sessionId, initialMessage, initialAttachment
   }, [timeline, session?.status, scrollToBottom])
 
   const handleStop = useCallback(async () => {
-    if (!session) return
+    if (stopping) return
+    setStopping(true)
     try {
-      await sessionApi.stopSession(sessionId)
-      toast.success('任务已停止')
-      refresh()
+      await stop()
     } catch (error) {
       toast.error(error instanceof Error ? error.message : '停止任务失败')
+    } finally {
+      setStopping(false)
     }
-  }, [session, sessionId, refresh])
+  }, [stop, stopping])
 
   if (loading && !session) {
     return (
       <div className="relative flex flex-col h-full flex-1 min-w-0 px-4 items-center justify-center">
-        {hasInitialMessage ? (
-          <div className="flex items-center gap-2 text-sm text-gray-500">
-            <Loader2 className="size-4 animate-spin" />
-            <span>正在思考中...</span>
-          </div>
-        ) : (
-          <p className="text-sm text-gray-500">加载中...</p>
-        )}
+        <p className="text-sm text-gray-500">加载中...</p>
       </div>
     )
   }
@@ -320,7 +290,7 @@ export function SessionDetailView({ sessionId, initialMessage, initialAttachment
           <div className={`flex flex-col h-full mx-auto w-full min-w-0 px-4 ${hasPreview ? '' : 'max-w-[768px]'}`}>
             <div className="flex-shrink-0">
               <SessionHeader
-                title={session.title}
+                title={session.title ?? ''}
                 files={files}
                 fileListOpen={fileListOpen}
                 onFileListOpenChange={setFileListOpen}
@@ -332,7 +302,7 @@ export function SessionDetailView({ sessionId, initialMessage, initialAttachment
 
             <div ref={scrollContainerRef} className="flex-1 overflow-y-auto">
               <div className="flex flex-col w-full gap-3 pt-3">
-                {timeline.length === 0 && !streaming && !hasInitialMessage && (
+                {timeline.length === 0 && session.status === 'pending' && (
                   <div className="flex items-center justify-center py-8 text-sm text-gray-500">
                     暂无对话记录，在下方输入任务或提问
                   </div>
@@ -347,12 +317,14 @@ export function SessionDetailView({ sessionId, initialMessage, initialAttachment
                   />
                 ))}
 
-                {session?.status === 'running' && (
-                  <div className="flex items-center gap-2 text-sm text-gray-500 py-3">
-                    <Loader2 className="size-4 animate-spin" />
-                    <span>正在思考中...</span>
+                {session.status === 'running' && (
+                  <div role="status" className="flex items-center gap-2 text-sm text-gray-500 py-3">
+                    <Loader2 className="size-4 motion-safe:animate-spin" aria-hidden="true" />
+                    <span>{stopping ? '正在停止任务…' : connection === 'reconnecting' ? '正在重连任务进度…' : '任务执行中…'}</span>
                   </div>
                 )}
+                {session.status === 'waiting' && <p role="status" className="py-3 text-sm text-gray-500">等待你的回复</p>}
+                {session.status === 'stopped' && <p role="status" className="py-3 text-sm text-gray-500">任务已停止</p>}
 
                 <div className="h-4" />
                 <div ref={scrollEndRef} aria-hidden="true" />
@@ -360,11 +332,12 @@ export function SessionDetailView({ sessionId, initialMessage, initialAttachment
             </div>
 
             <div className="flex-shrink-0 bg-[#f8f8f7] py-4">
-              <PlanPanel className="mb-2" steps={planSteps} />
+              <PlanPanel className="mb-2" steps={planSteps} sessionStatus={session.status} />
               <ChatInput
                 onSend={handleSend}
                 sessionId={sessionId}
-                isRunning={session?.status === 'running'}
+                isRunning={session.status === 'running'}
+                stopping={stopping}
                 onStop={handleStop}
               />
             </div>

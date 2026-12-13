@@ -1,7 +1,7 @@
 'use client'
 
 import {useCallback} from 'react'
-import {CircuitBoard, Loader2, MoreHorizontal, Trash} from 'lucide-react'
+import {CircuitBoard, CircleX, Loader2, MessageCircle, MoreHorizontal, Square, Trash} from 'lucide-react'
 import {Button} from '@/components/ui/button'
 import {
   DropdownMenu,
@@ -37,7 +37,15 @@ export function SessionItem({session, isActive, onClick, onDelete}: SessionItemP
 
   const description = session.latest_message || '暂无消息'
   const dateLabel = formatRelativeDate(session.latest_message_at)
-  const isRunning = session.status === 'running' || session.status === 'waiting'
+  const status = {
+    running: [Loader2, '执行中'],
+    waiting: [MessageCircle, '等待回复'],
+    failed: [CircleX, '失败'],
+    stopped: [Square, '已停止'],
+    completed: [CircuitBoard, '已完成'],
+    pending: [CircuitBoard, '未开始'],
+  } as const
+  const [StatusIcon, statusLabel] = status[session.status]
 
   return (
     <Item
@@ -48,10 +56,7 @@ export function SessionItem({session, isActive, onClick, onDelete}: SessionItemP
       <ItemMedia>
         <Avatar className="size-8">
           <AvatarGroupCount>
-            {isRunning
-              ? <Loader2 className="animate-spin"/>
-              : <CircuitBoard/>
-            }
+            <StatusIcon aria-label={statusLabel} className={session.status === 'running' ? 'motion-safe:animate-spin' : undefined} />
           </AvatarGroupCount>
         </Avatar>
       </ItemMedia>

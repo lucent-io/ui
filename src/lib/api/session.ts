@@ -116,84 +116,44 @@ export const sessionApi = {
    * 获取会话详情（含事件列表，与 chat 流式响应格式一致）
    * 若后端在 GET /sessions/:id 中返回 events 字段则一并返回
    */
-  getSessionDetail: (sessionId: string): Promise<SessionDetail> => {
-    return get<SessionDetail>(`/sessions/${sessionId}`);
+  getSessionDetail: (sessionId: string, signal?: AbortSignal): Promise<SessionDetail> => {
+    return get<SessionDetail>(`/sessions/${sessionId}`, undefined, { signal });
   },
 
-  /**
-   * 发起聊天请求（SSE 流式）
-   * @param sessionId 会话 ID
-   * @param params 聊天参数
-   * @param onEvent 事件处理器
-   * @param onError 错误处理器
-   * @returns 清理函数
-   */
-  chat: (
+  sendMessage: (sessionId: string, params: ChatParams): Promise<void> => {
+    return post<void>(`/sessions/${sessionId}/chat`, params);
+  },
+
+  streamEvents: async (
     sessionId: string,
-    params: ChatParams,
+    after: number,
     onEvent: SSEEventHandler,
-    onError?: (error: Error) => void
-  ): (() => void) => {
-    const controller = new AbortController();
-
-    const startStream = async () => {
-      try {
-        const stream = await createSSEStream(
-          `/sessions/${sessionId}/chat`,
-          params,
-          { 
-            signal: controller.signal,
-            // 卡住保护：后端工具有独立超时，前端连接也不要长时间悬挂。
-            timeout: 45 * 1000
-          }
-        );
-        
-        await parseSSEStream(
-          stream,
-          (messageEvent) => {
-            if (controller.signal.aborted) return;
-            
-            // messageEvent.data 已经在 parseSSEStream 中解析为对象
-            const data =
-              typeof messageEvent.data === "string"
-                ? JSON.parse(messageEvent.data)
-                : messageEvent.data;
-            
-            onEvent({
-              type: messageEvent.type as SSEEventData["type"],
-              data,
-            } as SSEEventData);
-          },
-          (error) => {
-            if (!controller.signal.aborted && onError) {
-              onError(error);
-            }
-          }
-        );
-
-        // 流正常结束（服务端关闭连接），通知上层以便重连或状态恢复
-        if (!controller.signal.aborted && onError) {
-          onError(new Error("SSE_STREAM_END"));
-        }
-      } catch (error) {
-        // 忽略 AbortError，这是正常的连接中止
-        if (error instanceof Error && error.name === 'AbortError') {
-          return;
-        }
-        if (!controller.signal.aborted && onError) {
-          onError(
-            error instanceof Error ? error : new Error("启动聊天流失败")
-          );
-        }
-      }
+    signal: AbortSignal,
+  ): Promise<void> => {
+    const transport = new AbortController();
+    const linkedSignal = AbortSignal.any([signal, transport.signal]);
+    let idleTimer: ReturnType<typeof setTimeout> | undefined;
+    const resetIdle = () => {
+      clearTimeout(idleTimer);
+      // This watches the connection (including SSE heartbeats), not task progress.
+      idleTimer = setTimeout(() => transport.abort(), 30000);
     };
-
-    startStream();
-
-    // 返回清理函数：通过 AbortController 中止连接
-    return () => {
-      controller.abort();
-    };
+    try {
+      const stream = await createSSEStream(`/sessions/${sessionId}/events?after=${after}`, undefined, {
+        method: "GET",
+        signal: linkedSignal,
+        timeout: 8000,
+      });
+      resetIdle();
+      await parseSSEStream(stream, (message) => {
+        if (!linkedSignal.aborted) {
+          onEvent({ type: message.type, data: message.data } as SSEEventData);
+        }
+      }, undefined, resetIdle);
+    } finally {
+      clearTimeout(idleTimer);
+      transport.abort();
+    }
   },
 
   /**
@@ -223,8 +183,9 @@ export const sessionApi = {
   /**
    * 获取会话文件列表
    */
-  getSessionFiles: (sessionId: string): Promise<SessionFile[]> => {
-    return get<SessionFile[]>(`/sessions/${sessionId}/files`);
+  getSessionFiles: async (sessionId: string, signal?: AbortSignal): Promise<SessionFile[]> => {
+    const { files } = await get<{ files: SessionFile[] }>(`/sessions/${sessionId}/files`, undefined, { signal });
+    return files;
   },
 
   /**
